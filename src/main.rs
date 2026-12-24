@@ -217,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if !params.training_file.is_empty()
-        && (!params.output_file.is_empty() || !params.vocab_file.is_empty())
+        && (!params.output_file.is_empty() || !params.save_vocab_file.is_empty())
     {
         train(&mut params)
     } else {

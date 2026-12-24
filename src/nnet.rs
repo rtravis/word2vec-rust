@@ -94,13 +94,14 @@ impl WordVecs {
     }
 }
 
-struct LcRandomGen {
+// Linear Congruential pseudo-random number generator
+struct LcPseudoRandomGen {
     state: Wrapping<i64>,
 }
 
-impl LcRandomGen {
-    fn new(seed: i64) -> LcRandomGen {
-        LcRandomGen {
+impl LcPseudoRandomGen {
+    fn new(seed: i64) -> LcPseudoRandomGen {
+        LcPseudoRandomGen {
             state: Wrapping(seed),
         }
     }
@@ -122,7 +123,7 @@ impl NeuralNet {
             locker: MemBlockLocker::new(),
         };
 
-        let mut lc_rand = LcRandomGen::new(1);
+        let mut lc_rand = LcPseudoRandomGen::new(1);
         let rand_gen =
             || (((lc_rand.next_rand() & 0xffff) as f32 / 65536.0) - 0.5) / layer1_size as f32;
         net.syn0.resize_with(size, rand_gen);
@@ -301,7 +302,7 @@ pub fn train_model_thread(
     let mut neu1e: Vec<f32> = Vec::with_capacity(layer1_size);
     neu1e.resize(layer1_size, 0.0);
 
-    let mut rand_gen = LcRandomGen::new(thread_id as i64);
+    let mut rand_gen = LcPseudoRandomGen::new(thread_id as i64);
     // progress tracking
     let mut word_count: u64 = 0;
     let mut last_word_count: u64 = 0;

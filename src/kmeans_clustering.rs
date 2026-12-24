@@ -11,6 +11,7 @@
 //  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //  See the License for the specific language governing permissions and
 //  limitations under the License.
+use std::num::Wrapping;
 
 /// Compute the square of the euclidean distance between 2 points
 fn squared_euclidean_distance(x: &[f32], y: &[f32]) -> f32 {
@@ -35,6 +36,43 @@ fn calculate_mean(vectors: &Vec<&[f32]>, vec_size: usize) -> Vec<f32> {
     accum
 }
 
+// Linear Congruential pseudo-random number generator
+struct LcPseudoRandGen {
+    state: Wrapping<i64>,
+}
+
+impl LcPseudoRandGen {
+    fn new(seed: i64) -> LcPseudoRandGen {
+        LcPseudoRandGen {
+            state: Wrapping(seed),
+        }
+    }
+
+    fn next(&mut self) -> usize {
+        self.state = self.state * Wrapping(25214903917) + Wrapping(11);
+        self.state.0 as usize
+    }
+}
+
+// Create `k` pseudo-random indices in the range: [0, n)
+fn get_sample_indices(k: usize, n: usize, rand_seed: i64) -> Vec<usize> {
+    let mut sample_indices: Vec<usize> = Vec::with_capacity(k);
+    let mut rand_gen = LcPseudoRandGen::new(rand_seed);
+
+    for _ in 0..k {
+        let sampled_index = loop {
+            let index = rand_gen.next() % n;
+            if sample_indices.iter().any(|&x| x == index) {
+                continue;
+            } else {
+                break index;
+            }
+        };
+        sample_indices.push(sampled_index);
+    }
+    sample_indices
+}
+
 /// Return points grouped by k-means clustering
 /// Uses Lloyd's algorithm, the naive version (https://en.wikipedia.org/wiki/K-means_clustering)
 ///
@@ -46,9 +84,14 @@ fn calculate_mean(vectors: &Vec<&[f32]>, vec_size: usize) -> Vec<f32> {
 ///
 /// # Return Value
 ///
-/// - a vector of k vectors containing the slices representing the points
+/// - a pair of vectors vector of k vectors containing the slices representing the points
 ///
-pub fn get_kmeans_clusters(k: usize, vectors: &[f32], vec_size: usize) -> Vec<Vec<&[f32]>> {
+pub fn get_kmeans_clusters(
+    k: usize,
+    vectors: &[f32],
+    vec_size: usize,
+    rand_seed: i64,
+) -> (Vec<Vec<&[f32]>>, Vec<Vec<usize>>) {
     debug_assert!(vectors.len() % vec_size == 0);
     let nvecs = vectors.len() / vec_size;
 
@@ -59,21 +102,23 @@ pub fn get_kmeans_clusters(k: usize, vectors: &[f32], vec_size: usize) -> Vec<Ve
         panic!("Classes count is greater than available points!");
     }
 
-    let vec_itr = vectors.chunks_exact(vec_size);
-
-    // Initialize centroids, we should randomly sample, but we just take the first k points
+    // Initialize centroids, we pseudo-randomly sample `k` points from vectors
+    let sample_indices = get_sample_indices(k, nvecs, rand_seed);
     let mut centroids: Vec<Vec<f32>> = vec![Vec::new(); k];
-    for (point, centroid) in vec_itr.zip(centroids.iter_mut()) {
-        centroid.extend_from_slice(point);
+    for (&index, centroid) in sample_indices.iter().zip(centroids.iter_mut()) {
+        let centroid_idx = index * vec_size..(index + 1) * vec_size;
+        centroid.extend_from_slice(&vectors[centroid_idx]);
     }
 
     loop {
         // Create empty clusters
         let mut clusters = Vec::<Vec<&[f32]>>::new();
+        let mut cluster_indexes = Vec::<Vec<usize>>::new();
         clusters.resize(k, Vec::new());
+        cluster_indexes.resize(k, Vec::new());
 
         // Assign each point to the nearest centroid
-        for point in vectors.chunks_exact(vec_size) {
+        for (point_index, point) in vectors.chunks_exact(vec_size).enumerate() {
             let mut closest_index: usize = 0;
             let mut min_distance = squared_euclidean_distance(point, &centroids[0]);
 
@@ -85,6 +130,7 @@ pub fn get_kmeans_clusters(k: usize, vectors: &[f32], vec_size: usize) -> Vec<Ve
                 }
             }
             clusters[closest_index].push(point);
+            cluster_indexes[closest_index].push(point_index);
         }
 
         // Recalculate centroids as the mean of each cluster
@@ -96,7 +142,7 @@ pub fn get_kmeans_clusters(k: usize, vectors: &[f32], vec_size: usize) -> Vec<Ve
 
         if new_centroids == centroids {
             // algorithm converged, return clusters
-            break clusters;
+            break (clusters, cluster_indexes);
         }
         centroids = new_centroids;
     }
@@ -111,12 +157,12 @@ mod tests {
         let vectors: Vec<f32> = vec![
             -1.5, -1.5, -1.25, -0.75, -2.0, -3.0, 0.95, 1.15, 1.2, 1.3, 0.5, 1.5,
         ];
-        let clusters = get_kmeans_clusters(2, &vectors[..], 2);
+        let clusters = get_kmeans_clusters(2, &vectors[..], 2, 0);
         assert_eq!(
-            clusters[0],
+            clusters.0[0],
             vec![[-1.5, -1.5], [-1.25, -0.75], [-2.0, -3.0]]
         );
-        assert_eq!(clusters[1], vec![[0.95, 1.15], [1.2, 1.3], [0.5, 1.5]]);
+        assert_eq!(clusters.0[1], vec![[0.95, 1.15], [1.2, 1.3], [0.5, 1.5]]);
     }
 
     #[test]
@@ -124,10 +170,10 @@ mod tests {
         let vectors: Vec<f32> = vec![
             -1.5, -1.5, -1.25, -0.75, -2.0, -3.0, 0.95, 1.15, 1.2, 1.3, 0.5, 1.5,
         ];
-        let clusters = get_kmeans_clusters(3, &vectors[..], 2);
-        assert_eq!(clusters[0], vec![[-1.5, -1.5], [-1.25, -0.75]]);
-        assert_eq!(clusters[1], vec![[0.95, 1.15], [1.2, 1.3], [0.5, 1.5]]);
-        assert_eq!(clusters[2], vec![[-2.0, -3.0]]);
+        let clusters = get_kmeans_clusters(3, &vectors[..], 2, 0);
+        assert_eq!(clusters.0[0], vec![[-1.5, -1.5], [-1.25, -0.75]]);
+        assert_eq!(clusters.0[1], vec![[0.95, 1.15], [1.2, 1.3], [0.5, 1.5]]);
+        assert_eq!(clusters.0[2], vec![[-2.0, -3.0]]);
     }
 
     #[test]
@@ -135,8 +181,8 @@ mod tests {
         let vectors: Vec<f32> = vec![
             -1.5, -1.5, -1.25, -0.75, -2.0, -3.0, 0.95, 1.15, 1.2, 1.3, 0.5, 1.5,
         ];
-        let clusters = get_kmeans_clusters(2, &vectors[..], 3);
-        assert_eq!(clusters[0], vec![[0.95, 1.15, 1.2], [1.3, 0.5, 1.5]]);
-        assert_eq!(clusters[1], vec![[-1.5, -1.5, -1.25], [-0.75, -2.0, -3.0]]);
+        let clusters = get_kmeans_clusters(2, &vectors[..], 3, 0);
+        assert_eq!(clusters.0[0], vec![[0.95, 1.15, 1.2], [1.3, 0.5, 1.5]]);
+        assert_eq!(clusters.0[1], vec![[-1.5, -1.5, -1.25], [-0.75, -2.0, -3.0]]);
     }
 }
