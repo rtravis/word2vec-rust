@@ -54,14 +54,14 @@ impl LcPseudoRandGen {
     }
 }
 
-// Create `k` pseudo-random indices in the range: [0, n)
-fn get_sample_indices(k: usize, n: usize, rand_seed: i64) -> Vec<usize> {
+// Create `k` pseudo-random indices in the range: [0, max_index)
+fn get_sample_indices(k: usize, max_index: usize, rand_seed: i64) -> Vec<usize> {
     let mut sample_indices: Vec<usize> = Vec::with_capacity(k);
     let mut rand_gen = LcPseudoRandGen::new(rand_seed);
 
     for _ in 0..k {
         let sampled_index = loop {
-            let index = rand_gen.next() % n;
+            let index = rand_gen.next() % max_index;
             if sample_indices.iter().any(|&x| x == index) {
                 continue;
             } else {
@@ -98,6 +98,7 @@ pub fn get_kmeans_clusters(
     if k == 0 {
         panic!("Classes must be strictly positive!");
     }
+
     if nvecs < k {
         panic!("Classes count is greater than available points!");
     }
@@ -183,6 +184,9 @@ mod tests {
         ];
         let clusters = get_kmeans_clusters(2, &vectors[..], 3, 0);
         assert_eq!(clusters.0[0], vec![[0.95, 1.15, 1.2], [1.3, 0.5, 1.5]]);
-        assert_eq!(clusters.0[1], vec![[-1.5, -1.5, -1.25], [-0.75, -2.0, -3.0]]);
+        assert_eq!(
+            clusters.0[1],
+            vec![[-1.5, -1.5, -1.25], [-0.75, -2.0, -3.0]]
+        );
     }
 }

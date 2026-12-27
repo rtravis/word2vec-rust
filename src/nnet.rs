@@ -43,6 +43,8 @@ pub struct TrainigParams {
     pub debug_mode: i32,
     pub min_count: u32,
     pub binary: bool,
+    pub classes: usize,
+    pub vectors_input_file: String,
 }
 
 pub struct NeuralNet {

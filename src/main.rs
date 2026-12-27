@@ -12,12 +12,16 @@
 //  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 //  See the License for the specific language governing permissions and
 //  limitations under the License.
+use std::fs::File;
 use std::fs::metadata;
+use std::io::BufWriter;
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::thread;
 
 use word2vec_rust::distance::print_close_words;
+use word2vec_rust::kmeans_clustering::get_kmeans_clusters;
 use word2vec_rust::nnet::{NeuralNet, TrainigParams, TrainigProgress, train_model_thread};
 use word2vec_rust::vocab::Vocabulary;
 
@@ -68,7 +72,40 @@ fn train(params: &mut TrainigParams) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn output_word_clusters(params: &TrainigParams) -> Result<(), Box<dyn std::error::Error>> {
+    debug_assert!(params.classes != 0);
+    if params.output_file.is_empty() {
+        panic!("The --classes argument requires an output file, use: --output");
+    }
+    if params.vectors_input_file.is_empty() {
+        panic!("The --classes argument requires an input word vectors file, use: --vectors-file");
+    }
+
+    let word_vecs = NeuralNet::load_word_vecs(&params.vectors_input_file, true, true)?;
+    let mut buf_writer: BufWriter<File> = BufWriter::new(File::create(&params.output_file)?);
+
+    for (group_id, group) in get_kmeans_clusters(
+        params.classes,
+        &word_vecs.word_vectors[..],
+        word_vecs.vec_size,
+        101,
+    )
+    .1
+    .iter()
+    .enumerate()
+    {
+        for &word_index in group {
+            writeln!(
+                buf_writer,
+                "{:02} {}",
+                group_id, &word_vecs.words[word_index]
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut params = TrainigParams {
         training_file: String::new(),
         training_file_size: 0,
@@ -84,6 +121,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         debug_mode: 2,
         min_count: 5,
         binary: false,
+        classes: 0,
+        vectors_input_file: String::new(),
     };
 
     let mut args = std::env::args().skip(1);
@@ -206,6 +245,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     panic!("No valid value specified for parameter --min-count, must be >= 1");
                 }
             }
+            "--classes" => {
+                // Do not do training, but do k-means clustering instead on the vectors specified
+                // in the `--vectors-file` parameter. Output the classes in the file specified by
+                // the `--output parameter`.
+                if let Some(val) = args.next().and_then(|x| x.parse::<usize>().ok()) {
+                    params.classes = val;
+                } else {
+                    panic!("No valid value specified for parameter --classes, must be >= 1");
+                }
+            }
+            "--vectors-file" => {
+                // A string representing a path to a file containing word vectors in the binary format.
+                if let Some(word_vecs_file) = args.next() {
+                    params.vectors_input_file = word_vecs_file;
+                } else {
+                    panic!(
+                        "No valid value specified for parameter --vectors-file, must be a path to a vectors file in the binary format."
+                    );
+                }
+            }
             _ => {
                 if arg.starts_with('-') {
                     println!("Unkown argument {}", arg);
@@ -214,6 +273,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+    }
+
+    if params.classes != 0 {
+        return output_word_clusters(&params);
     }
 
     if !params.training_file.is_empty()
